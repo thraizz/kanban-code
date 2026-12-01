@@ -88,6 +88,9 @@ public final class AppState: @unchecked Sendable {
     public var links: [String: Link] = [:] { didSet { cardInputsVersion &+= 1 } }  // cardId → Link
     public var sessions: [String: Session] = [:] { didSet { cardInputsVersion &+= 1 } }  // sessionId → Session
     public var activityMap: [String: ActivityState] = [:] { didSet { cardInputsVersion &+= 1 } }  // sessionId → activity
+    /// Sessions with a `/goal` they have not reached, among cards with a
+    /// pull request: those cards are not done when it merges.
+    public var openGoalSessions: Set<String> = []
     /// sessionId → model the session is running now, e.g. "opus". Polled from
     /// Claude's statusline rather than derived from the card, so an in-session
     /// `/model` switch shows up.
@@ -857,6 +860,8 @@ public struct ReconciliationResult: Sendable {
     /// Sessions discovery left out as headless runs in an excluded folder.
     /// Unclaimed cards still pointing at one are dropped.
     public let excludedHeadlessSessionIds: Set<String>
+    /// Sessions with a `/goal` they have not reached (`AppState.openGoalSessions`).
+    public let openGoalSessions: Set<String>
 
     public init(
         links: [Link],
@@ -868,10 +873,12 @@ public struct ReconciliationResult: Sendable {
         discoveredProjectPaths: [String] = [],
         globalRemoteSettings: RemoteSettings? = nil,
         mergedDuplicates: [String: String] = [:],
-        excludedHeadlessSessionIds: Set<String> = []
+        excludedHeadlessSessionIds: Set<String> = [],
+        openGoalSessions: Set<String> = []
     ) {
         self.mergedDuplicates = mergedDuplicates
         self.excludedHeadlessSessionIds = excludedHeadlessSessionIds
+        self.openGoalSessions = openGoalSessions
         self.links = links
         self.sessions = sessions
         self.activityMap = activityMap
@@ -1080,7 +1087,8 @@ public enum Reducer {
             UpdateCardColumn.update(
                 link: &link, activityState: activity,
                 hasWorktree: hasWorktree, hasLiveSession: hasLiveSession,
-                hasRunningShell: (state.cardMemory[id]?.runningShells ?? 0) > 0)
+                hasRunningShell: (state.cardMemory[id]?.runningShells ?? 0) > 0,
+                hasOpenGoal: state.openGoalSessions.contains(sessionId))
             if link.column != oldColumn {
                 state.links[id] = link
                 changed = true
@@ -2228,6 +2236,7 @@ public enum Reducer {
             // start (~250ms ago) and a concurrent addProject would be reverted.
             // settingsLoaded is the only action that updates them.
             if state.tmuxSessions != result.tmuxSessions { state.tmuxSessions = result.tmuxSessions }
+            if state.openGoalSessions != result.openGoalSessions { state.openGoalSessions = result.openGoalSessions }
             if state.discoveredProjectPaths != result.discoveredProjectPaths { state.discoveredProjectPaths = result.discoveredProjectPaths }
 
             // Rebuild sessions map
@@ -2471,7 +2480,8 @@ public enum Reducer {
                     activityState: activity,
                     hasWorktree: hasWorktree || hasTmux,
                     hasLiveSession: hasTmux,
-                    hasRunningShell: (state.cardMemory[link.id]?.runningShells ?? 0) > 0
+                    hasRunningShell: (state.cardMemory[link.id]?.runningShells ?? 0) > 0,
+                    hasOpenGoal: link.sessionLink.map { state.openGoalSessions.contains($0.sessionId) } ?? false
                 )
 
                 // Copy session's firstPrompt into link.promptBody
@@ -3174,6 +3184,17 @@ public final class BoardStore: @unchecked Sendable {
         return activityMap
     }
 
+    /// Sessions of live cards with a pull request that have a `/goal` still
+    /// open. A card without one goes to Waiting when it stops either way.
+    private func currentOpenGoals(links: [Link], detector: ActivityDetector) async -> Set<String> {
+        var open: Set<String> = []
+        for link in links where !link.manuallyArchived && !link.prLinks.isEmpty {
+            guard let sessionId = link.sessionLink?.sessionId else { continue }
+            if await detector.openGoal(for: sessionId) { open.insert(sessionId) }
+        }
+        return open
+    }
+
     private func activitySummary(_ activityMap: [String: ActivityState]) -> String {
         let working = activityMap.values.filter { $0 == .activelyWorking }.count
         let needsAttention = activityMap.values.filter { $0 == .needsAttention }.count
@@ -3654,8 +3675,10 @@ public final class BoardStore: @unchecked Sendable {
             ph.end(tPRMerge, "prStatusMerge")
             let t4 = ph.begin("activityMap")
             var activityMap = earlyActivityMap
+            var openGoalSessions: Set<String> = []
             if let activityDetector {
                 activityMap = await currentActivityMap(sessions: sessions, detector: activityDetector)
+                openGoalSessions = await currentOpenGoals(links: mergedLinks, detector: activityDetector)
             }
             ph.end(t4, "activityMap", detail: activitySummary(activityMap))
 
@@ -3684,7 +3707,8 @@ public final class BoardStore: @unchecked Sendable {
                 discoveredProjectPaths: discoveredProjectPaths,
                 globalRemoteSettings: globalRemoteSettings,
                 mergedDuplicates: mergedDuplicates,
-                excludedHeadlessSessionIds: excludedHeadlessIds
+                excludedHeadlessSessionIds: excludedHeadlessIds,
+                openGoalSessions: openGoalSessions
             )
             dispatch(.reconciled(result))
             ph.end(t5, "dispatch")

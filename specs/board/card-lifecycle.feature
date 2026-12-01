@@ -226,6 +226,26 @@ Feature: Card Lifecycle and Automation
     When both PRs are merged on GitHub
     Then the card should move to "Done"
 
+  # A card started with Claude Code's `/goal` merges its pull request well
+  # before the cleanup and checks the goal asks for. Each check writes a
+  # `goal_status` record to the transcript; `met` turns true once the goal is
+  # reached or cleared.
+  Scenario: A merged PR does not finish a card whose goal is still open
+    Given a card's session was started with "/goal … merged it. Then you cleaned up."
+    And its only PR #42 is merged
+    And the newest goal record of its transcript says the goal is not met
+    When the session stops between two turns of the goal
+    Then the card should stay in "In Progress"
+    When the goal stops short and waits for the user
+    Then the card should move to "Requires Attention", not "Done" or "In Review"
+    When the goal is reached or cleared
+    Then the card should move to "Done"
+
+  Scenario: An open goal no longer holds a card whose session is gone
+    Given a card with a merged PR and an open goal
+    When its tmux session is no longer running
+    Then the card should move to "Done"
+
   Scenario: Partial PR merge keeps card in In Review
     Given a card is in "In Review" with PRs #42 (merged) and #43 (open)
     Then the card should remain in "In Review"

@@ -59,4 +59,12 @@ public final class CompositeActivityDetector: ActivityDetector, @unchecked Senda
         }
         return best
     }
+
+    public func openGoal(for sessionId: String) async -> Bool {
+        for assistant in registry.available {
+            guard let detector = registry.detector(for: assistant) else { continue }
+            if await detector.openGoal(for: sessionId) { return true }
+        }
+        return false
+    }
 }

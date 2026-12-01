@@ -8,7 +8,8 @@ public enum AssignColumn {
     /// `hasLiveSession` is whether one of the card's tmux sessions is running
     /// right now — the only signal strong enough to pull an archived card back.
     /// `hasRunningShell` is whether the assistant has a shell running under
-    /// its pane (`CardMemory.runningShells`).
+    /// its pane (`CardMemory.runningShells`). `hasOpenGoal` is whether its
+    /// session has a `/goal` it has not reached yet.
     public static func assign(
         link: Link,
         activityState: ActivityState? = nil,
@@ -16,7 +17,8 @@ public enum AssignColumn {
         allPRsDone: Bool = false,
         hasWorktree: Bool = false,
         hasLiveSession: Bool = false,
-        hasRunningShell: Bool = false
+        hasRunningShell: Bool = false,
+        hasOpenGoal: Bool = false
     ) -> KanbanCodeColumn {
         // A headless run (`claude -p` from a script) that no card claims is
         // reachable in All Sessions only, whatever its activity says.
@@ -66,14 +68,26 @@ public enum AssignColumn {
             return .allSessions
         }
 
+        // A goal still open is work still to do: the assistant merges its
+        // pull request well before the cleanup and checks the goal asks for.
+        // Only while its session lives; a dead one will not reach it.
+        let pursuesGoal = hasOpenGoal && hasLiveSession
+
         // Terminal PR state
-        if allPRsDone {
+        if allPRsDone && !pursuesGoal {
             return .done
         }
 
         // Manual drag override (non-terminal)
         if link.manualOverrides.column {
             return link.column
+        }
+
+        // A goal that stopped short (a question, a usage limit, checks that
+        // keep finding it unmet) waits on the human, not on a review.
+        if pursuesGoal, let state = activityState,
+           state == .needsAttention || state == .awaitingPermission || state == .idleWaiting {
+            return .waiting
         }
 
         // PR exists and session not actively working → inReview

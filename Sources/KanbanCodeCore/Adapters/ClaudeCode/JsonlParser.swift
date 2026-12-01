@@ -262,6 +262,51 @@ public enum JsonlParser {
         return latest
     }
 
+    /// Where the session's `/goal` stands, by the newest `goal_status` record.
+    public struct GoalStatus: Sendable, Equatable {
+        /// False while the goal waits to be reached. Reaching it and
+        /// `/goal clear` both write a record with `met` true.
+        public let met: Bool
+        /// When the record was written: setting the goal, each check of it
+        /// at the end of a turn, and its clearing.
+        public let at: Date?
+
+        public init(met: Bool, at: Date?) {
+            self.met = met
+            self.at = at
+        }
+    }
+
+    /// The newest `goal_status` record, or nil when the window holds none.
+    ///
+    /// Bounded like `extractLatestLinkedPR`: an open goal is checked at the
+    /// end of every turn, so its newest record sits near the end.
+    public static func latestGoalStatus(
+        from filePath: String,
+        within maxBytes: Int = 4 * 1024 * 1024
+    ) throws -> GoalStatus? {
+        var latest: GoalStatus?
+        try self.scanLinesBackwards(filePath: filePath, stopAtOffset: 0, maxBytes: maxBytes) {
+            line in
+            guard line.contains("\"goal_status\""),
+                let data = line.data(using: .utf8),
+                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                let attachment = obj["attachment"] as? [String: Any],
+                attachment["type"] as? String == "goal_status",
+                let met = attachment["met"] as? Bool
+            else { return false }
+            latest = GoalStatus(met: met, at: (obj["timestamp"] as? String).flatMap(parseTimestamp))
+            return true
+        }
+        return latest
+    }
+
+    private static func parseTimestamp(_ stamp: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.date(from: stamp)
+    }
+
     private static func linkedPR(from obj: [String: Any]) -> DiscoveredPR? {
         guard obj["type"] as? String == "pr-link" else { return nil }
         let number: Int?

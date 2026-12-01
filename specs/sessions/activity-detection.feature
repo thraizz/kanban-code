@@ -84,6 +84,16 @@ Feature: Activity Detection
     And the fetch itself runs in the background for a later pass
     And hook events keep moving cards while the fetch runs
 
+  # `/goal` checks its condition in a Stop hook of its own, a model call that
+  # takes seconds to minutes and writes nothing until it decides.
+  Scenario: A stop whose goal check is still running is work
+    Given a session has a goal that is not met
+    And a Stop arrived after the newest goal record
+    When the stop is older than the stop delay and younger than the active timeout
+    Then the session should be "activelyWorking"
+    When the goal check writes its record and nothing follows
+    Then the session should be "needsAttention"
+
   Scenario: Stop followed by new prompt (anti-duplicate notification)
     Given the Stop hook fired for session "abc-123"
     And a UserPromptSubmit fires for the same session within the dedup window

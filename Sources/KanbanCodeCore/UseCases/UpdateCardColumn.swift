@@ -13,7 +13,8 @@ public enum UpdateCardColumn {
         activityState: ActivityState?,
         hasWorktree: Bool,
         hasLiveSession: Bool,
-        hasRunningShell: Bool = false
+        hasRunningShell: Bool = false,
+        hasOpenGoal: Bool = false
     ) {
         let hasPR = !link.prLinks.isEmpty
         let allPRsDone = link.allPRsDone
@@ -25,7 +26,8 @@ public enum UpdateCardColumn {
             allPRsDone: allPRsDone,
             hasWorktree: hasWorktree,
             hasLiveSession: hasLiveSession,
-            hasRunningShell: hasRunningShell
+            hasRunningShell: hasRunningShell,
+            hasOpenGoal: hasOpenGoal
         )
 
         // If an archived card becomes live again, clear the archive flag so it

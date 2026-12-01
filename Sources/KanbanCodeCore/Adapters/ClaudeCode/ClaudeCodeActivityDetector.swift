@@ -35,6 +35,9 @@ public actor ClaudeCodeActivityDetector: ActivityDetector {
         let agentId: String?
         let started: Date
     }
+    /// Each session's newest `/goal` record, read again only when its
+    /// transcript changes.
+    private var goalStatuses: [String: (mtime: Date, status: JsonlParser.GoalStatus?)] = [:]
     /// How long a subagent counts as running without its stop event.
     ///
     /// A session killed while its subagents work never sends them, and the
@@ -275,6 +278,14 @@ public actor ClaudeCodeActivityDetector: ActivityDetector {
                     return .activelyWorking
                 }
             }
+            // A `/goal` is checked by a Stop hook of its own: a model call
+            // that writes nothing until it decides, after which an unmet goal
+            // carries on with the next turn. Until its record lands, the
+            // stop is that check running, not the end of the work.
+            if sinceStop < activeTimeout, let goal = goalStatus(sessionId), !goal.met,
+               (goal.at ?? .distantPast) < lastEvent.timestamp {
+                return .activelyWorking
+            }
             return .needsAttention
         case "SessionEnd":
             return .ended
@@ -308,6 +319,21 @@ public actor ClaudeCodeActivityDetector: ActivityDetector {
             // Unknown hook events — use polled state, never promote to activelyWorking
             return polledStates[sessionId] ?? .idleWaiting
         }
+    }
+
+    /// Whether the session has a `/goal` it has not reached yet.
+    public func openGoal(for sessionId: String) async -> Bool {
+        goalStatus(sessionId)?.met == false
+    }
+
+    private func goalStatus(_ sessionId: String) -> JsonlParser.GoalStatus? {
+        guard let path = sessionPaths[sessionId] ?? lastEvents[sessionId]?.transcriptPath,
+              let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              let mtime = attrs[.modificationDate] as? Date else { return nil }
+        if let cached = goalStatuses[sessionId], cached.mtime == mtime { return cached.status }
+        let status = try? JsonlParser.latestGoalStatus(from: path)
+        goalStatuses[sessionId] = (mtime, status)
+        return status
     }
 
     /// Whether a quiet transcript is waiting on a tool call that is still

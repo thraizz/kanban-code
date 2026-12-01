@@ -51,8 +51,14 @@ public protocol ActivityDetector: Sendable {
 
     /// Resolve pending stop events (returns resolved session IDs).
     func resolvePendingStops() async -> [String]
+
+    /// Whether the session has a goal it was told to reach and has not
+    /// reached yet (Claude Code's `/goal`). Such a card is not finished,
+    /// whatever its pull requests say.
+    func openGoal(for sessionId: String) async -> Bool
 }
 
 extension ActivityDetector {
     public func resolvePendingStops() async -> [String] { [] }
+    public func openGoal(for sessionId: String) async -> Bool { false }
 }
