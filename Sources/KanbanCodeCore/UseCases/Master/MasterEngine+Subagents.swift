@@ -328,30 +328,50 @@ extension MasterEngine {
             name: request.name,
             prompt: prompt
         )
-        // A child works in the parent's checkout unless it asked for its own.
-        // Its own means starting from the repository rather than from the
-        // parent's worktree, so the new checkout lands beside that one instead
-        // of inside it, and it starts with no inherited worktree to point at.
+        let repositoryPath = parent.projectPath ?? effectiveProjectPath(for: parent)
+        let placement = try Self.subagentPlacement(
+            machine: request.machine,
+            parent: parent,
+            isLocal: { isLocalMachine($0) },
+            peer: { peerMachine(named: $0) },
+            remoteChoice: { platform.remoteMachineChoice($0, repositoryPath) }
+        )
+        // A child works in the parent's checkout unless it asked for its own
+        // or runs on another machine. Otherwise it starts from the repository
+        // rather than from the parent's worktree, so a new checkout lands
+        // beside that one instead of inside it, and a handover carries none of
+        // the parent's uncommitted changes.
         let worktreeName = SubagentWorktree.name(
             requested: request.worktreeName, handle: request.name)
-        let launchPath = worktreeName == nil
-            ? effectiveProjectPath(for: parent)
-            : parent.projectPath ?? effectiveProjectPath(for: parent)
-        if worktreeName != nil { child.worktreeLink = nil }
+        let sharesParentCheckout = worktreeName == nil
+            && placement == Self.subagentPlacement(ofParent: parent)
+        let launchPath = sharesParentCheckout ? effectiveProjectPath(for: parent) : repositoryPath
+        if !sharesParentCheckout { child.worktreeLink = nil }
         let deliveryPrompt = identifiedSubagentPrompt(prompt, childId: child.id)
         child.promptBody = deliveryPrompt
         store.dispatch(.createManualTask(child))
+        let runRemotely: Bool
+        let machineChoice: BoxdMachineChoice?
+        switch placement {
+        case .peer(let peer):
+            launchOnPeer(cardId: child.id, prompt: deliveryPrompt, worktree: worktreeName, peer: peer)
+            try await awaitPeerHandover(cardId: child.id)
+            return child.id
+        case .master(let remotely, let machine):
+            runRemotely = remotely
+            machineChoice = machine
+        }
         let deliveryError = await withCheckedContinuation { continuation in
             launch(
                 cardId: child.id,
                 prompt: deliveryPrompt,
                 projectPath: launchPath,
                 worktreeName: worktreeName,
-                runRemotely: parent.isRemote,
+                runRemotely: runRemotely,
                 assistant: assistant,
                 serviceIdOverride: child.apiServiceId,
                 modelOverride: model,
-                machineChoice: parent.remote.map { .existing($0.machineName) },
+                machineChoice: machineChoice,
                 keepSelection: true,
                 completion: { continuation.resume(returning: $0) }
             )
@@ -584,7 +604,50 @@ extension MasterEngine {
     }
 
     private func identifiedSubagentPrompt(_ prompt: String, childId: String) -> String {
-        "You are running as subagent card \(childId).\n\(prompt)"
+        if Self.startsWithSlashCommand(prompt) { return prompt }
+        return "You are running as subagent card \(childId).\n\(prompt)"
+    }
+
+    /// An assistant runs a slash command only when it opens the message, so a
+    /// goal like `/goal …` is delivered as written, without the identification.
+    nonisolated static func startsWithSlashCommand(_ prompt: String) -> Bool {
+        prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            .wholeMatch(of: /\/[A-Za-z][\w:.-]*(\s[\s\S]*)?/) != nil
+    }
+
+    /// Where a spawned child runs. A named machine goes where a remote task
+    /// for it goes: to the peer master on it, or to it from this master. One
+    /// this master cannot run the project on is refused rather than run here.
+    nonisolated static func subagentPlacement(
+        machine: String?,
+        parent: Link,
+        isLocal: (String) -> Bool,
+        peer: (String) -> MachineIdentity?,
+        remoteChoice: (String) -> (runRemotely: Bool, machine: BoxdMachineChoice?)
+    ) throws -> SubagentPlacement {
+        let name = machine?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !name.isEmpty else { return subagentPlacement(ofParent: parent) }
+        if isLocal(name) { return .master(runRemotely: false, machine: nil) }
+        if let master = peer(name) { return .peer(master) }
+        let choice = remoteChoice(name)
+        guard choice.runRemotely else { throw SubagentCommandExecutionError.machineUnavailable(name) }
+        return .master(runRemotely: true, machine: choice.machine)
+    }
+
+    nonisolated static func subagentPlacement(ofParent parent: Link) -> SubagentPlacement {
+        .master(runRemotely: parent.isRemote, machine: parent.remote.map { .existing($0.machineName) })
+    }
+
+    /// Waits until the peer took the child or refused it, past the offer timeout.
+    private func awaitPeerHandover(cardId: String) async throws {
+        let deadline = Date().addingTimeInterval(Self.offerTimeout + 20)
+        while Date() < deadline {
+            if case .failed(let reason) = store.state.cardStarts[cardId] {
+                throw SubagentCommandExecutionError.promptDelivery(cardId: cardId, reason: reason)
+            }
+            if let link = store.state.links[cardId], !store.state.isOwnedLocally(link) { return }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
     }
 
     private func effectiveProjectPath(for link: Link) -> String {
@@ -629,7 +692,16 @@ extension MasterEngine {
     }
 }
 
-private enum SubagentCommandExecutionError: LocalizedError {
+/// Where a spawned subagent runs.
+enum SubagentPlacement: Equatable {
+    /// Handed to the peer master on the machine, which then owns it.
+    case peer(MachineIdentity)
+    /// Run by this master: on this Mac, or on a machine it reaches.
+    case master(runRemotely: Bool, machine: BoxdMachineChoice?)
+}
+
+enum SubagentCommandExecutionError: LocalizedError, Equatable {
+    case machineUnavailable(String)
     case cardNotFound(String)
     case notOwned(targetId: String, ownerId: String)
     case depthLimit(Int)
@@ -645,6 +717,8 @@ private enum SubagentCommandExecutionError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .machineUnavailable(let name):
+            "This project cannot run on \(name). `kanban remote machines` lists where cards can run."
         case .cardNotFound(let id):
             "Card \(id) was not found"
         case .notOwned(let targetId, let ownerId):

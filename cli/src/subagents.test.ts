@@ -19,6 +19,7 @@ import {
   normalizeSubagentHandle,
   requestedWorktreeName,
   resolveSubagentPrompt,
+  startsWithSlashCommand,
   subagentDepth,
   subagentRelationship,
   submitSubagentRequest,
@@ -66,6 +67,17 @@ describe("subagent hierarchy", () => {
     assert.match(prompt, /kanban parent dm <message>/);
     assert.match(prompt, /kanban parent dm-and-self-archive <message>/);
     assert.match(prompt, /Investigate the bug/);
+  });
+
+  test("a slash-command goal is sent as written", () => {
+    const parent = { ...card("root"), name: "Parent" };
+    const goal = "/goal You read the ticket 3703 and merged it.\nThen you cleaned up.";
+    assert.equal(buildSubagentPrompt(parent, goal, 250_000, "compare-draw"), goal);
+    assert.equal(startsWithSlashCommand("  /plugin:skill-name args"), true);
+    assert.equal(startsWithSlashCommand("/compact"), true);
+    assert.equal(startsWithSlashCommand("/Users/me/notes.md says what to do"), false);
+    assert.equal(startsWithSlashCommand("Run /goal later"), false);
+    assert.match(buildSubagentPrompt(parent, "/Users/me/notes.md says what to do"), /Goal:\n\/Users/);
   });
 
   test("bootstrap prompt explains the per-card compaction threshold", () => {
@@ -226,6 +238,12 @@ describe("subagent worktree opt-in", () => {
       worktreeName: requestedWorktreeName(true, "parser-bug"),
     });
     assert.equal(request.worktreeName, "parser-bug");
+  });
+
+  test("a spawn request names the machine the child runs on", () => {
+    const request = makeSubagentRequest("spawn", "root", { prompt: "hello", machine: "osaka" });
+    assert.equal(request.machine, "osaka");
+    assert.equal(makeSubagentRequest("spawn", "root", { prompt: "hello" }).machine, undefined);
   });
 });
 

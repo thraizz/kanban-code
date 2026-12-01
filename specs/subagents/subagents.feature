@@ -142,6 +142,39 @@ Feature: First-class subagents
     And it should explain `kanban parent dm-and-self-archive <message>`
     And it should say the parent may resume it if follow-up work is needed
 
+  Scenario: A slash-command goal is delivered as written
+    When a subagent is spawned with goal "/goal ship ticket 12"
+    Then its initial user prompt should be exactly "/goal ship ticket 12"
+    And it should carry neither the delegation instructions nor the child card id
+    And the child should still persist `parentCardId` as its parent
+    # An assistant runs a slash command only when it opens the message.
+
+  Scenario Outline: Spawn runs the child on a chosen machine
+    Given `kanban remote machines` lists <machine> as <kind>
+    When the parent runs `kanban subagent spawn --machine <machine> --handle fix "investigate"`
+    Then the child should persist `parentCardId` as the parent
+    And it should start <where>
+    And it should start from the repository on that machine, not from the parent's checkout
+    And a handover should carry none of the parent's uncommitted changes
+
+    Examples:
+      | machine | kind                   | where                                             |
+      | osaka   | a master               | on osaka's master, which takes the card over      |
+      | beijing | an ssh machine         | on beijing, run over ssh by this master           |
+      | mac     | this master            | on this Mac                                       |
+
+  Scenario: Spawn refuses a machine it cannot run the project on
+    When the parent runs `kanban subagent spawn --machine nagoya --handle fix "investigate"`
+    And this master cannot run the project on nagoya
+    Then the command should fail before creating a card
+    And stderr should point to `kanban remote machines`
+
+  Scenario: A child handed to a master that refuses it stays here
+    When the parent spawns a child with `--machine osaka`
+    And osaka refuses the card or does not answer the offer
+    Then the command should fail with the reason osaka gave
+    And the child card should stay on this master, not started
+
   # Fork
 
   Scenario: Same-assistant fork preserves the full parent transcript

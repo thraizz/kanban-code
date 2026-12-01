@@ -63,6 +63,8 @@ export interface SubagentCommandRequest {
    * a full checkout, and most children work on the same branch as the parent.
    */
   worktreeName?: string;
+  /** Machine a spawned child runs on, a name `kanban remote machines` lists. Omitted means where the parent runs. */
+  machine?: string;
 }
 
 export interface SubagentCommandResponse {
@@ -140,12 +142,18 @@ export function validateCanSpawn(parent: Link, links: Link[] = readLinks()): num
   return maximumDepth;
 }
 
+/** An assistant runs a slash command only when it opens the message. */
+export function startsWithSlashCommand(prompt: string): boolean {
+  return /^\/[A-Za-z][\w:.-]*(\s[\s\S]*)?$/.test(prompt.trim());
+}
+
 export function buildSubagentPrompt(
   parent: Link,
   childPrompt: string,
   contextThresholdTokens?: number,
   handle?: string
 ): string {
+  if (startsWithSlashCommand(childPrompt)) return childPrompt;
   const compactInstruction = contextThresholdTokens
     ? `This card has a ${tokenLabel(contextThresholdTokens)} context threshold. You get a queued nudge at ${tokenLabel(contextThresholdTokens)} tokens, a steered reminder mid-turn at ${tokenLabel(contextThresholdTokens + STEER_COMPACT_OFFSET_TOKENS)}, and an interrupt with a forced /compact at ${tokenLabel(contextThresholdTokens + FORCED_COMPACT_OFFSET_TOKENS)}. Compact yourself before that last one, and always pass a post-compact continuation message to \`kanban self-compact\`.`
     : undefined;

@@ -77,6 +77,9 @@ public struct SubagentCommandRequest: Codable, Sendable, Equatable {
     /// costs a full checkout and most children are working on the same branch
     /// as the parent anyway.
     public let worktreeName: String?
+    /// Machine a spawned child runs on, a name `kanban remote machines` lists.
+    /// Absent means where the parent runs.
+    public let machine: String?
 
     public init(
         id: String,
@@ -92,7 +95,8 @@ public struct SubagentCommandRequest: Codable, Sendable, Equatable {
         contextThresholdTokens: Int? = nil,
         sessionId: String? = nil,
         sessionPath: String? = nil,
-        worktreeName: String? = nil
+        worktreeName: String? = nil,
+        machine: String? = nil
     ) {
         self.id = id
         self.operation = operation
@@ -108,6 +112,7 @@ public struct SubagentCommandRequest: Codable, Sendable, Equatable {
         self.sessionId = sessionId
         self.sessionPath = sessionPath
         self.worktreeName = worktreeName
+        self.machine = machine
     }
 }
 

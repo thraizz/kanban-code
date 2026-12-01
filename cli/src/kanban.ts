@@ -1283,6 +1283,7 @@ async function runSubagentCreate(
     contextThreshold?: string;
     from?: string;
     worktree?: string | boolean;
+    machine?: string;
     json?: boolean;
   }
 ): Promise<void> {
@@ -1320,6 +1321,7 @@ async function runSubagentCreate(
     model: opts.model,
     contextThresholdTokens,
     worktreeName: requestedWorktreeName(opts.worktree, handle),
+    machine: opts.machine?.trim() || undefined,
   });
   const response = await submitSubagentRequest(request);
   if (!response.ok) throw new Error(response.error ?? "Kanban Code rejected the subagent command.");
@@ -1360,6 +1362,17 @@ after its handle, or --worktree <name> to choose the name:
 
   kanban subagent spawn --worktree --handle parser-bug "rewrite the tokenizer"
 
+Pass --machine <name> to run a spawned child on one of the machines
+\`kanban remote machines\` lists. A machine with its own master takes the
+child over; an ssh machine runs it from here. Either way it stays your child
+and starts from the repository there, not from this card's checkout:
+
+  kanban subagent spawn --machine osaka --worktree --handle parser-bug "fix it"
+
+A goal that starts with a slash command, such as \`/goal ship #12\`, is sent
+as written, without the delegation instructions in front, because an
+assistant only runs a slash command that opens the message.
+
 Fork copies a transcript into a new child. Without --from it copies this card;
 with --from it copies one of your own subagents so the same work can continue
 in another direction, and the copy becomes that subagent's sibling:
@@ -1388,10 +1401,12 @@ for (const operation of ["spawn", "fork"] as const) {
       "Fork an owned subagent instead of this card; the copy becomes its sibling"
     );
   } else {
-    command.option(
-      "--worktree [name]",
-      "Give the child its own worktree instead of sharing this card's checkout; defaults to the handle"
-    );
+    command
+      .option(
+        "--worktree [name]",
+        "Give the child its own worktree instead of sharing this card's checkout; defaults to the handle"
+      )
+      .option("--machine <name>", "Run the child on this machine (see kanban remote machines) instead of where this card runs");
   }
   command
     .requiredOption("--handle <handle>", "Short chat handle and card name for the child, e.g. parser-bug")
