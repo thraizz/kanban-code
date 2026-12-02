@@ -9,7 +9,8 @@ public enum AssignColumn {
     /// right now — the only signal strong enough to pull an archived card back.
     /// `hasRunningShell` is whether the assistant has a shell running under
     /// its pane (`CardMemory.runningShells`). `hasOpenGoal` is whether its
-    /// session has a `/goal` it has not reached yet.
+    /// session has a `/goal` it has not reached yet. `hasWorkingChild` is
+    /// whether one of its subagent cards is In Progress.
     public static func assign(
         link: Link,
         activityState: ActivityState? = nil,
@@ -18,7 +19,8 @@ public enum AssignColumn {
         hasWorktree: Bool = false,
         hasLiveSession: Bool = false,
         hasRunningShell: Bool = false,
-        hasOpenGoal: Bool = false
+        hasOpenGoal: Bool = false,
+        hasWorkingChild: Bool = false
     ) -> KanbanCodeColumn {
         // A headless run (`claude -p` from a script) that no card claims is
         // reachable in All Sessions only, whatever its activity says.
@@ -54,6 +56,14 @@ public enum AssignColumn {
             return .inProgress
         }
 
+        // Subagent cards are drawn inside their parent, so a parent resting
+        // between check-ins (its pull requests merged, its own turn over)
+        // would carry working children into Done or Waiting with it. While a
+        // child works, the parent's card is work in flight.
+        if hasWorkingChild && !link.manuallyArchived {
+            return .inProgress
+        }
+
         // A shell the assistant left running in its live session (a
         // backfill it watches, a long build) is work in flight even though
         // the turn ended: the assistant comes back when it finishes. Not a
@@ -72,6 +82,12 @@ public enum AssignColumn {
         // pull request well before the cleanup and checks the goal asks for.
         // Only while its session lives; a dead one will not reach it.
         let pursuesGoal = hasOpenGoal && hasLiveSession
+
+        // The user dragged the card out of Done: their call beats merged
+        // pull requests while its session lives. Once it dies, Done again.
+        if link.manualOverrides.column && link.column != .done && allPRsDone && hasLiveSession {
+            return link.column
+        }
 
         // Terminal PR state
         if allPRsDone && !pursuesGoal {

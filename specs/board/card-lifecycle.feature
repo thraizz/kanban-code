@@ -246,6 +246,22 @@ Feature: Card Lifecycle and Automation
     When its tmux session is no longer running
     Then the card should move to "Done"
 
+  # Subagent cards are drawn inside their parent, so the parent's column is
+  # where its working children show.
+  Scenario: A parent stays In Progress while one of its subagents works
+    Given a card whose PRs are all merged and whose own session is idle
+    And one of its subagent cards is "In Progress"
+    Then the card should be in "In Progress"
+    When no subagent card is "In Progress" any more
+    Then the card should move to "Done"
+
+  Scenario: A card dragged out of Done stays there while its session lives
+    Given a card in "Done" whose PRs are all merged and whose tmux session runs
+    When I drag it to "In Progress"
+    Then it should stay in "In Progress" when its session stops a turn
+    When its tmux session is no longer running
+    Then the card should move to "Done"
+
   Scenario: Partial PR merge keeps card in In Review
     Given a card is in "In Review" with PRs #42 (merged) and #43 (open)
     Then the card should remain in "In Review"

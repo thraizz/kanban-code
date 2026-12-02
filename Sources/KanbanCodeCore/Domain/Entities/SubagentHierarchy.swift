@@ -16,6 +16,16 @@ public struct SubagentHierarchyRow: Identifiable, Equatable, Sendable {
 
 /// Pure helpers for traversing first-class subagent cards.
 public enum SubagentHierarchy {
+    /// Ids of the cards with a subagent card In Progress. Archived children
+    /// are left out: they are off the board.
+    public static func parentsWithWorkingChildren<S: Sequence>(in links: S) -> Set<String> where S.Element == Link {
+        var parents: Set<String> = []
+        for link in links where link.column == .inProgress && !link.manuallyArchived {
+            if let parent = link.parentCardId { parents.insert(parent) }
+        }
+        return parents
+    }
+
     public static func children(
         of parentId: String,
         in links: [String: Link],

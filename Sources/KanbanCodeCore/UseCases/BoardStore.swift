@@ -1074,6 +1074,7 @@ public enum Reducer {
         _ state: AppState, activityMap: [String: ActivityState], only sessionIds: Set<String>?
     ) -> Bool {
         var changed = false
+        let workingParents = SubagentHierarchy.parentsWithWorkingChildren(in: state.links.values)
         for (id, var link) in state.links where link.isLaunching != true && state.isOwnedLocally(link) {
             guard let sessionId = link.sessionLink?.sessionId,
                   sessionIds?.contains(sessionId) ?? true,
@@ -1088,7 +1089,8 @@ public enum Reducer {
                 link: &link, activityState: activity,
                 hasWorktree: hasWorktree, hasLiveSession: hasLiveSession,
                 hasRunningShell: (state.cardMemory[id]?.runningShells ?? 0) > 0,
-                hasOpenGoal: state.openGoalSessions.contains(sessionId))
+                hasOpenGoal: state.openGoalSessions.contains(sessionId),
+                hasWorkingChild: workingParents.contains(id))
             if link.column != oldColumn {
                 state.links[id] = link
                 changed = true
@@ -2454,6 +2456,7 @@ public enum Reducer {
             let liveTmuxNames = result.tmuxSessions
             deduplicatePrimaryTmuxLinks(&mergedLinks, liveTmuxNames: liveTmuxNames, localMachine: state.localMachineId)
 
+            let workingParents = SubagentHierarchy.parentsWithWorkingChildren(in: mergedLinks.values)
             for (id, var link) in mergedLinks
             where link.isLaunching != true && !preservedIds.contains(id) && state.isOwnedLocally(link) {
                 let activity = result.activityMap[link.sessionLink?.sessionId ?? ""]
@@ -2466,7 +2469,10 @@ public enum Reducer {
 
                 // Clear manual column override when we have definitive data.
                 // Backlog is sticky — the user explicitly parked this card.
-                if link.manualOverrides.column && link.column != .backlog {
+                // So is a drag out of Done while its pull requests are all
+                // merged: activity would only put it straight back.
+                let draggedOutOfDone = link.allPRsDone && link.column != .done && hasTmux
+                if link.manualOverrides.column && link.column != .backlog && !draggedOutOfDone {
                     if activity != nil && activity != .stale {
                         link.manualOverrides.column = false
                     } else if link.tmuxLink != nil && !hasTmux {
@@ -2481,7 +2487,8 @@ public enum Reducer {
                     hasWorktree: hasWorktree || hasTmux,
                     hasLiveSession: hasTmux,
                     hasRunningShell: (state.cardMemory[link.id]?.runningShells ?? 0) > 0,
-                    hasOpenGoal: link.sessionLink.map { state.openGoalSessions.contains($0.sessionId) } ?? false
+                    hasOpenGoal: link.sessionLink.map { state.openGoalSessions.contains($0.sessionId) } ?? false,
+                    hasWorkingChild: workingParents.contains(id)
                 )
 
                 // Copy session's firstPrompt into link.promptBody
