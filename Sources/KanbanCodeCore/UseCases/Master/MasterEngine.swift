@@ -107,6 +107,13 @@ public final class MasterEngine {
         self.mutagen = mutagen
         self.registry = registry
         self.platform = platform
+        // A session only knows its cwd; the card that runs there knows the
+        // branch a deleted worktree comes back on.
+        SessionDirectory.branchHint = { [weak store] dir in
+            await MainActor.run {
+                store?.state.links.values.first { $0.worktreeLink?.path == dir }?.worktreeLink?.branch
+            }
+        }
     }
 
     // MARK: - Launch
@@ -784,11 +791,14 @@ public final class MasterEngine {
         let effectiveModelVariantOverride = modelVariantOverride ?? card.link.modelVariantOverride
         let sessionId = card.link.sessionLink?.sessionId ?? card.link.id
         // For worktree cards, cd into the worktree — that's where Claude stored the session data.
-        // A worktree Claude Code removed itself (`.claude/worktrees/…` ends with
-        // its session) is gone here: the resume would `cd` into nothing and
-        // leave a bare shell that takes the next prompt as shell input. It
-        // continues in the repository instead; the session file moves below.
-        // A card on a machine keeps its paths: the machine has them.
+        // A worktree deleted under the card whose branch the card knows is
+        // added again at the same path when the resume runs (below), so the
+        // session keeps its folder and branch. Any other folder that is gone
+        // (a `.claude/worktrees/…` Claude Code removed with no branch on the
+        // card) would leave a bare shell that takes the next prompt as shell
+        // input: that resume continues in the repository instead, and the
+        // session file moves below. A card on a machine keeps its paths: the
+        // machine has them.
         var resolvedPath: String
         if let worktreePath = card.link.worktreeLink?.path, !worktreePath.isEmpty {
             resolvedPath = worktreePath
@@ -796,7 +806,8 @@ public final class MasterEngine {
             resolvedPath = card.link.projectPath ?? NSHomeDirectory()
         }
         let keepsPaths = card.link.remote != nil || (runRemotely && store.state.remoteMode.runsOnMachines)
-        if !keepsPaths, !FileManager.default.fileExists(atPath: resolvedPath),
+        let restoresWorktree = card.link.worktreeLink.map { $0.path == resolvedPath && !($0.branch ?? "").isEmpty } ?? false
+        if !keepsPaths, !restoresWorktree, !FileManager.default.fileExists(atPath: resolvedPath),
            let fallback = Self.resumeFallbackDirectory(for: resolvedPath, projectPath: card.link.projectPath) {
             KanbanCodeLog.info("resume", "\(resolvedPath) is gone, resuming card=\(cardId.prefix(12)) in \(fallback)")
             resolvedPath = fallback
@@ -997,26 +1008,39 @@ public final class MasterEngine {
                         }
                     }
                 }
-                // A worktree deleted under the card comes back from its
-                // branch; with the branch gone too, the session continues in
-                // the project root, its transcript moved along.
+                // A worktree deleted under the card is added again at the same
+                // path, from its branch or, with the branch gone, as that
+                // branch made from origin's default branch. The transcript
+                // stays under the same project key. When git cannot add it,
+                // the session continues in the repository with its
+                // transcript moved along, never in a bare shell.
                 if !isRemote, boxdPreparation == nil, let worktree = card.link.worktreeLink,
                    worktree.path == resumePath, !FileManager.default.fileExists(atPath: resumePath) {
+                    progress.start()
+                    let name = (resumePath as NSString).lastPathComponent
+                    progress.report("Adding worktree \(name) again")
                     let outcome = await SessionDirectory.ensureLocal(
                         dir: resumePath, branch: worktree.branch, repoRoot: card.link.projectPath)
-                    if case .projectRoot(let root) = outcome {
-                        progress.report("Worktree \((resumePath as NSString).lastPathComponent) and its branch are gone; continuing in \(root)")
+                    if case .created(let branch, let base) = outcome {
+                        progress.report("Branch \(branch) was gone; made it again from \(base)")
+                    }
+                    if !SessionDirectory.isUsable(outcome) {
+                        guard let fallback = Self.resumeFallbackDirectory(for: resumePath, projectPath: card.link.projectPath) else {
+                            throw SessionDirectoryUnavailable(message: SessionDirectory.missingMessage(resumePath, outcome: outcome))
+                        }
+                        KanbanCodeLog.info("resume", "\(SessionDirectory.missingMessage(resumePath, outcome: outcome)); resuming card=\(cardId.prefix(12)) in \(fallback)")
+                        progress.report("Worktree \(name) could not be added again; continuing in \(fallback)")
                         if assistant == .claude,
                            let sessionPath = store.state.links[cardId]?.sessionLink?.sessionPath,
                            FileManager.default.fileExists(atPath: sessionPath),
                            let moved = await Task.detached(priority: .userInitiated, operation: {
-                               try? SessionFileMover.moveSession(sessionId: sessionId, fromPath: sessionPath, toProjectPath: root)
+                               try? SessionFileMover.moveSession(sessionId: sessionId, fromPath: sessionPath, toProjectPath: fallback)
                            }).value {
                             var updated = store.state.links[cardId] ?? card.link
                             updated.sessionLink = SessionLink(sessionId: sessionId, sessionPath: moved)
                             store.dispatch(.createManualTask(updated))
                         }
-                        resumePath = root
+                        resumePath = fallback
                     }
                 }
                 let commandTemplate = settings?.commandTemplate(for: assistant, remote: isRemote)
