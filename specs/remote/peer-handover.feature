@@ -81,3 +81,15 @@ Feature: A card started on another master
     When a card is launched on the other master
     Then it is refused at once, saying the other master is not connected
     And nothing waits for a guess about whether the other master can fetch from here
+
+  Scenario: A card whose conversation is gone
+    Given a card whose transcript no longer exists on its master, such as one Claude Code cleaned up after its cleanup period
+    When it is moved or resumed on another master
+    Then the card does not move
+    And the card shows that its conversation is gone from this machine
+
+  Scenario: A card released before its conversation was found gone
+    Given a card released to another master by a master that no longer has its transcript
+    When the other master tries to adopt it
+    Then it sends the card back with the reason, as for any card it cannot take
+    And it does not keep trying
