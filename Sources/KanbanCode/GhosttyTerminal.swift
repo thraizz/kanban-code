@@ -319,48 +319,62 @@ final class GhosttySurfaceView: NSView {
         return false
     }
 
-    /// An image pasted into the terminal of a card whose assistant runs on
-    /// another master or on a machine. The assistant there reads the
-    /// clipboard of its own machine, which has nothing, so the bytes go to
-    /// that machine and the paste types the path of the file there, as a
-    /// dropped file does. False when the assistant runs on this Mac or the
-    /// clipboard holds no image.
+    /// An image pasted into the terminal of a card whose assistant can't
+    /// read this Mac's clipboard: it runs on another master or a machine,
+    /// or under rush, which takes a pasted image path as the image but
+    /// reads nothing off an empty paste. The image is stored as a file
+    /// where the assistant runs and the paste types its path, as a dropped
+    /// file does. False when Claude Code here reads the clipboard itself or
+    /// the clipboard holds no image.
     private func pasteImageWhereAssistantRuns() -> Bool {
         guard let sessionName,
               let cardId = AppComposition.shared.store.state.links.values
-                .first(where: { $0.tmuxLink?.allSessionNames.contains(sessionName) == true })?.id
+                .first(where: { $0.tmuxLink?.allSessionNames.contains(sessionName) == true })?.id,
+              let data = Self.pngData(from: .general)
         else { return false }
         let engine = AppComposition.shared.engine
-        let route = engine.promptFileRoute(cardId: cardId)
-        guard route != .local, let data = Self.pngData(from: .general) else { return false }
+        let isRush = RushSessionName.isRush(sessionName)
+        guard case .upload(let route) = TerminalPastePlan.plan(
+            hasText: false, hasImage: true, route: engine.promptFileRoute(cardId: cardId), isRush: isRush
+        ) else { return false }
+        let throughTerminal = TerminalPastePlan.typesPathInTerminal(route: route, isRush: isRush)
+        let deliver: @MainActor (String) async throws -> Void = { [weak self] path in
+            if throughTerminal {
+                // Typed through the terminal's own stream, the way keystrokes go.
+                self?.paste(text: path + " ")
+            } else {
+                // Through the machine's tmux server, on the same bridge as
+                // the upload, so the file is there when the path is.
+                try await AppServices.tmux.pasteText(to: sessionName, text: path + " ")
+            }
+        }
         switch route {
         case .local:
-            return false
+            do {
+                let home = (NSHomeDirectory() as NSString).appendingPathComponent(".kanban-code")
+                paste(text: try PastedImages.store(data, kanbanHome: home) + " ")
+            } catch {
+                Self.reportImagePasteFailure(place: "this Mac", error: error)
+            }
         case .peer(let machineId, _):
-            Task { [weak self] in
+            Task { @MainActor in
                 do {
-                    let path = try await engine.uploadPastedImage(cardId: cardId, data: data)
-                    // Typed through the terminal's own stream to the owner,
-                    // the way keystrokes go.
-                    self?.paste(text: path + " ")
+                    try await deliver(try await engine.uploadPastedImage(cardId: cardId, data: data))
                 } catch {
                     Self.reportImagePasteFailure(place: engine.peerDisplayName(machineId), error: error)
                 }
             }
         case .machine(let machine):
             guard let supervisor = AppServices.boxdSupervisor else { return false }
-            Task {
+            Task { @MainActor in
                 do {
-                    let path = try await supervisor.uploadPastedImage(machineName: machine, data: data)
-                    // Through the machine's tmux server, on the same bridge
-                    // as the upload, so the file is there when the path is.
-                    try await AppServices.tmux.pasteText(to: sessionName, text: path + " ")
+                    try await deliver(try await supervisor.uploadPastedImage(machineName: machine, data: data))
                 } catch {
                     Self.reportImagePasteFailure(place: machine, error: error)
                 }
             }
         }
-        UsageLog.record("terminal", "paste-image-remote")
+        UsageLog.record("terminal", route == .local ? "paste-image-rush" : "paste-image-remote")
         return true
     }
 
