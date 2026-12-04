@@ -15,6 +15,7 @@ public actor EffectHandler {
     private let humanMessageLog: HumanMessageLog
     private let conversationStore: ConversationStore
     private let remoteMachines: (any RemoteMachineControl)?
+    private let knownMachines: KnownMachinesStore
     /// Delivers attention requests to the Mac and the phone.
     private var attentionDelivery: (any AttentionDelivering)?
 
@@ -98,6 +99,7 @@ public actor EffectHandler {
         self.humanMessageLog = humanMessageLog ?? HumanMessageLog()
         self.conversationStore = conversationStore ?? ConversationStore()
         self.remoteMachines = remoteMachines
+        self.knownMachines = KnownMachinesStore(basePath: coordinationStore.basePath)
     }
 
     /// Shells a pane runs when its assistant never started or has exited.
@@ -383,6 +385,13 @@ public actor EffectHandler {
 
         case .withdrawAttention(let request):
             await attentionDelivery?.withdraw(request)
+
+        case .persistKnownMachineNames(let names):
+            do {
+                try knownMachines.write(names)
+            } catch {
+                KanbanCodeLog.warn("effect", "persistKnownMachineNames failed: \(error)")
+            }
         }
     }
 }
