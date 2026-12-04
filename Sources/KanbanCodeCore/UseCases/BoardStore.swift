@@ -3659,10 +3659,13 @@ public final class BoardStore: @unchecked Sendable {
 
             // Scan tmux sessions
             let t2 = ph.begin("tmux")
-            let tmuxSessions = (try? await tmuxAdapter?.listSessions()) ?? []
-            ph.end(t2, "tmux", detail: "\(tmuxSessions.count) sessions")
+            // A failed listing is not an empty one: without a scan, what runs
+            // stays as it was known.
+            let scanned = try? await tmuxAdapter?.listSessions()
+            let tmuxSessions = scanned ?? []
+            ph.end(t2, "tmux", detail: scanned.map { "\($0.count) sessions" } ?? "not scanned")
             let tDeaths = ph.begin("tmuxDeathScan")
-            if tmuxAdapter != nil {
+            if scanned != nil {
                 dispatch(.rushQueuesScanned(Self.rushQueues(in: tmuxSessions)))
                 dispatch(.rushNeedsScanned(Self.rushNeeds(in: tmuxSessions)))
                 dispatch(.rushLimitsScanned(Self.rushLimits(in: tmuxSessions)))
@@ -3695,7 +3698,7 @@ public final class BoardStore: @unchecked Sendable {
             let snapshot = CardReconciler.DiscoverySnapshot(
                 sessions: sessions,
                 tmuxSessions: tmuxSessions,
-                didScanTmux: tmuxAdapter != nil,
+                didScanTmux: scanned != nil,
                 worktrees: worktreesByRepo,
                 pullRequests: pullRequests,
                 connectedRemoteMachines: connectedMachines,
@@ -3778,7 +3781,7 @@ public final class BoardStore: @unchecked Sendable {
                 links: mergedLinks,
                 sessions: sessions,
                 activityMap: activityMap,
-                tmuxSessions: Set(tmuxSessions.map(\.name)),
+                tmuxSessions: scanned.map { Set($0.map(\.name)) } ?? state.tmuxSessions,
                 configuredProjects: configuredProjects,
                 excludedPaths: excludedPaths,
                 discoveredProjectPaths: discoveredProjectPaths,
