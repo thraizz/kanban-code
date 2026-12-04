@@ -215,7 +215,8 @@ enum RemoteOpenAPI {
           "model": {"type": ["string", "null"], "description": "the model the live session runs, e.g. opus"},
           "memoryBytes": {"type": ["integer", "null"], "description": "what the processes under the card's terminals take; null when nothing runs or it was not measured"},
           "hidden": {"type": "boolean", "description": "the Mac board leaves the card out of its columns; hidden cards are still sent"},
-          "hiddenReason": {"type": ["string", "null"], "enum": ["scheduledTask", "titlePattern", "excludedPath", "worktreeOnly", null], "description": "why the card is hidden: a scheduled task or title pattern of Settings > Global View, an excluded path, or a worktree with no session"}
+          "hiddenReason": {"type": ["string", "null"], "enum": ["scheduledTask", "titlePattern", "excludedPath", "worktreeOnly", null], "description": "why the card is hidden: a scheduled task or title pattern of Settings > Global View, an excluded path, or a worktree with no session"},
+          "usageLimit": {"type": "object", "description": "the card's assistant stopped on its plan's usage limit; present only while it holds", "required": ["window"], "properties": {"window": {"type": "string", "description": "five_hour, seven_day, ... as rush names it"}, "resetsAt": {"type": "string", "format": "date-time"}}}
         }
       },
       "MachineList": {"type": "object", "properties": {"machines": {"type": "array", "items": {"type": "object", "required": ["name", "kind"], "properties": {"id": {"type": "string", "description": "machine id of a master"}, "name": {"type": "string", "description": "what TaskRequest.machine accepts"}, "kind": {"type": "string", "enum": ["this", "master", "ssh"]}, "online": {"type": "boolean"}, "alwaysOn": {"type": "boolean"}}}}}},

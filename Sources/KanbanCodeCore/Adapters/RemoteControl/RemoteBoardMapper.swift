@@ -108,7 +108,8 @@ public enum RemoteBoardMapper {
             model: card.liveModel,
             memoryBytes: card.memory?.totalBytes,
             hidden: hiddenReason != nil,
-            hiddenReason: hiddenReason?.rawValue
+            hiddenReason: hiddenReason?.rawValue,
+            usageLimit: card.activeUsageLimit()
         )
     }
 
