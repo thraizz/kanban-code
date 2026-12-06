@@ -497,14 +497,15 @@ extension MasterEngine {
     }
 
     /// Why this master cannot call the peer `machineId` now, e.g. "osaka is
-    /// not connected: osaka is stopping"; nil when it can.
-    func peerNotConnected(_ machineId: String) -> String? {
+    /// not connected: osaka is stopping"; nil when it can. `note` goes right
+    /// after "is not connected".
+    func peerNotConnected(_ machineId: String, note: String = "") -> String? {
         guard !isPeerOnline(machineId) else { return nil }
         let status = store.state.peerStatuses.values.first { $0.machine?.id == machineId }
         let name = status.map { store.state.peerDisplayName($0) } ?? peerName(machineId)
         let reason = status?.unreachableReason?.trimmingCharacters(in: CharacterSet(charactersIn: ". \n"))
-        guard let reason, !reason.isEmpty else { return "\(name) is not connected" }
-        return "\(name) is not connected: \(reason)"
+        guard let reason, !reason.isEmpty else { return "\(name) is not connected\(note)" }
+        return "\(name) is not connected\(note): \(reason)"
     }
 
     // MARK: Offers

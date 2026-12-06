@@ -10,10 +10,14 @@ extension MasterEngine {
     public func createRemoteTask(_ request: RemoteLaunchRequest) -> String {
         let trimmed = request.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = request.title.map { String($0.prefix(100)) } ?? TaskTitleGenerator.placeholderName(for: trimmed)
+        // A card for a peer master waits in the backlog until that master
+        // took it (`launchOnPeer` moves it on then); one it refuses stays
+        // there with the reason, as a backlog card launched on a peer does.
+        let forPeer = request.machine.map { !isLocalMachine($0) && peerMachine(named: $0) != nil } ?? false
         let link = Link(
             name: name,
             projectPath: request.projectPath,
-            column: request.launch ? .inProgress : .backlog,
+            column: request.launch && !forPeer ? .inProgress : .backlog,
             source: .manual,
             promptBody: trimmed,
             promptImagePaths: request.imagePaths.isEmpty ? nil : request.imagePaths,

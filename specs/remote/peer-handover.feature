@@ -10,6 +10,29 @@ Feature: A card started on another master
     And the card stays here, not released, in the column it was in
     And the card shows that the other master is not connected, and why its connection went
 
+  Scenario: A task from the API for another master that is not connected
+    Given another master this master cannot call now, such as a laptop that sleeps
+    When a remote client asks this master for a task with machine naming that master
+    Then it is refused at once with 409, saying that master is not connected (offline or asleep) and no card was created
+    And this holds whether this master knows the project, does not know it, or is given a repository URL
+    And no card is created and no project is added here
+
+  Scenario: A task from the API for another master in a project only it knows
+    Given another master that is connected and has a project this master does not know
+    When a remote client asks this master for a task in that project on that master
+    Then that master creates and runs the card
+
+  Scenario: A task from the API for another master that says no
+    Given another master that is connected
+    When a remote client asks this master for a task on it and it does not take the card
+    Then the card waits in the backlog here, with the reason
+    And a card it takes moves to In Progress when it is released to it
+
+  Scenario: A repository URL for a task that runs here
+    Given a task from the API whose project is a repository URL and that runs on this master
+    When this master has no project with that origin
+    Then it finds its clone of the origin, or clones it where it may, adds it to its projects and creates the card in it
+
   Scenario: The other master is asked first
     Given another master that is connected
     When a card is launched on it or moved to it

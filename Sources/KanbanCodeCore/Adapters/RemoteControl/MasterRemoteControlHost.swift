@@ -173,14 +173,25 @@ public final class MasterRemoteControlHost: RemoteControlHost, @unchecked Sendab
         var projectPath = await MainActor.run {
             RemoteBoardMapper.resolveProject(request.project, in: store.state.configuredProjects)?.path
         }
-        if projectPath == nil, let peer = await peerTaskClient(request.machine) {
+        let peer = await MainActor.run { peerMaster(request.machine) }
+        if let peer, projectPath == nil || request.launch ?? true {
+            // The card would run on another master: with that master away
+            // nothing is made here, neither a card nor a project.
+            if let problem = await MainActor.run(body: { engine.peerNotConnected(peer.id, note: Self.offlineNote) }) {
+                throw RemoteHostError.conflict("\(problem); no card was created")
+            }
+        }
+        if projectPath == nil, let peer {
             // A project this master does not know, for another master: that
             // master creates and runs the card.
+            guard let client = await engine.peerClient(machineId: peer.id) else {
+                throw RemoteHostError.conflict("\(peer.name) is not connected\(Self.offlineNote); no card was created")
+            }
             var task = request
             task.machine = "here"
-            return try await forwarded { try await peer.createTask(task) }
+            return try await forwarded { try await client.createTask(task) }
         }
-        if projectPath == nil, Self.isRepositoryURL(request.project) {
+        if projectPath == nil, peer == nil, Self.isRepositoryURL(request.project) {
             // A peer launching here names the repository by its origin.
             do {
                 projectPath = try await engine.localRepository(repoUrl: request.project, fallback: nil)
@@ -770,13 +781,25 @@ public final class MasterRemoteControlHost: RemoteControlHost, @unchecked Sendab
         await engine.ownerClient(forCard: cardId)
     }
 
-    /// A client of the peer master `machine` names, when it names one.
-    private func peerTaskClient(_ machine: String?) async -> RemoteClient? {
-        guard let machine = machine?.trimmingCharacters(in: .whitespacesAndNewlines), !machine.isEmpty else { return nil }
-        let peer = await MainActor.run { engine.isLocalMachine(machine) ? nil : engine.peerMachine(named: machine) }
-        guard let peer else { return nil }
-        return await engine.peerClient(machineId: peer.id)
+    /// The peer master `machine` names, when it names one: one connected
+    /// now, or one this master knew by that name before it went away.
+    @MainActor
+    private func peerMaster(_ machine: String?) -> MachineIdentity? {
+        guard let machine = machine?.trimmingCharacters(in: .whitespacesAndNewlines), !machine.isEmpty,
+              !engine.isLocalMachine(machine) else { return nil }
+        if let peer = engine.peerMachine(named: machine) { return peer }
+        // A peer that has not answered since this master started is not in
+        // the peer statuses yet; the names it gave before are kept. An ssh
+        // machine of that name is that machine, not the old master.
+        let lower = machine.lowercased()
+        guard !(store.state.boxdSettings?.sshMachines ?? []).contains(where: { $0.name.lowercased() == lower }) else { return nil }
+        return store.state.knownMachineNames
+            .first { $0.key == machine || $0.value.lowercased() == lower }
+            .map { MachineIdentity(id: $0.key, name: $0.value) }
     }
+
+    /// Why a peer master is not connected, as a task for it hears it.
+    static let offlineNote = " (offline or asleep)"
 
     /// Runs a call on the owner, turning its answer into this server's.
     private func forwarded<T>(_ call: () async throws -> T) async throws -> T {

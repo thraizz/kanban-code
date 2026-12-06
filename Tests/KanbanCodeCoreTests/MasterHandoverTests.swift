@@ -2428,6 +2428,94 @@ struct PeerOfferTests {
         #expect(mac.store.state.links["card_new"]?.ownerMachine != box.identity.id)
     }
 
+    private func configure(_ master: TestMaster, project: String) {
+        master.store.dispatch(.settingsLoaded(projects: [Project(path: project)], excludedPaths: [], remote: nil,
+                                              remoteMode: .ssh, boxd: nil))
+    }
+
+    /// A `POST /v1/tasks` on `master` that must be refused with 409.
+    private func refusedTask(_ master: TestMaster, _ request: RemoteTaskRequest) async -> String {
+        do {
+            let card = try await MasterRemoteControlHost(engine: master.engine).createTask(request)
+            Issue.record("a card was created: \(card.id)")
+            return ""
+        } catch let error as RemoteHostError {
+            #expect(error.kind == .conflict, "\(error)")
+            return error.message
+        } catch {
+            Issue.record("unexpected error \(error)")
+            return ""
+        }
+    }
+
+    @Test("a task for a peer that is not connected is refused at once: no card and no project here, whatever the project")
+    func taskForDisconnectedPeer() async throws {
+        let dir = root("task-disconnected")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let (mac, box, tasks) = try await connected(dir)
+        defer { tasks.forEach { $0.cancel() }; mac.server.stop(); box.server.stop() }
+        let repo = "\(dir)/mac/widgets"
+        try FileManager.default.createDirectory(atPath: repo, withIntermediateDirectories: true)
+        configure(mac, project: repo)
+        let settings = SettingsStore(basePath: mac.home)
+        // A clone whose origin a URL names, where a task for here finds it.
+        let url = "https://github.com/acme/gadgets.git"
+        let clone = "\(mac.home)/Projects/gadgets"
+        try FileManager.default.createDirectory(atPath: clone, withIntermediateDirectories: true)
+        try await sh(["git", "init", "-q"], in: clone)
+        try await sh(["git", "remote", "add", "origin", url], in: clone)
+
+        tasks[1].cancel()
+        try await Task.sleep(for: .milliseconds(200))
+        box.server.stop()
+        #expect(await eventually { mac.store.state.peerStatuses["peer_box"]?.connected == false })
+        let cardsBefore = mac.store.state.links.count
+
+        let clock = ContinuousClock()
+        let start = clock.now
+        for project in ["widgets", "only-on-box", url] {
+            let line = await refusedTask(mac, RemoteTaskRequest(project: project, prompt: "do it", machine: "box"))
+            #expect(line.contains("box is not connected (offline or asleep)"), "\(project): \(line)")
+            #expect(line.contains("box is stopping"), "\(project): \(line)")
+            #expect(line.hasSuffix("no card was created"), "\(project): \(line)")
+            #expect(!line.contains("unknown project"), "\(project): \(line)")
+        }
+        #expect(clock.now - start < .seconds(2), "took \(clock.now - start)")
+        #expect(mac.store.state.links.count == cardsBefore)
+        #expect(try await !settings.read().projects.map(\.path).contains(clone))
+
+        // A master known by an earlier name, not seen since this one started.
+        mac.store.dispatch(.knownMachineNamesLoaded(["machine_laptop": "MacBook Pro M4"]))
+        let line = await refusedTask(mac, RemoteTaskRequest(project: "ava-bi", prompt: "do it", machine: "macbook pro m4"))
+        #expect(line == "MacBook Pro M4 is not connected (offline or asleep); no card was created", "\(line)")
+
+        // The same URL for a task that runs here finds the clone and adds it.
+        let card = try await MasterRemoteControlHost(engine: mac.engine)
+            .createTask(RemoteTaskRequest(project: url, prompt: "do it", launch: false, machine: "here"))
+        #expect(mac.store.state.links[card.id]?.projectPath == clone)
+        #expect(try await settings.read().projects.map(\.path).contains(clone))
+    }
+
+    @Test("a task a connected peer refuses waits in the backlog here, with the reason")
+    func taskRefusedByPeer() async throws {
+        let dir = root("task-refused")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let (_, repo) = try await repository(dir)
+        let (mac, box, tasks) = try await connected(dir, boxClones: false)
+        defer { tasks.forEach { $0.cancel() }; mac.server.stop(); box.server.stop() }
+        configure(mac, project: repo)
+
+        let card = try await MasterRemoteControlHost(engine: mac.engine)
+            .createTask(RemoteTaskRequest(project: "widgets", prompt: "do it", machine: "box"))
+        #expect(card.column == .backlog)
+        #expect(await eventually { failure(mac, card.id) != nil })
+        let line = failure(mac, card.id) ?? ""
+        #expect(line.contains("box does not take it"), "\(line)")
+        #expect(mac.store.state.links[card.id]?.column == .backlog)
+        #expect(mac.store.state.links[card.id]?.ownerMachine != box.identity.id)
+        #expect(box.tmux.created.isEmpty)
+    }
+
     @Test("a refused offer (no project) leaves the card here with the reason, never released, its session running")
     func refusedOffer() async throws {
         let dir = root("offer-refused")
